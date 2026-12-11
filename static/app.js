@@ -403,6 +403,10 @@ function fillMoneySelects() {
   document.querySelectorAll(".member-select").forEach((sel) => {
     sel.innerHTML = c.members.map((m) => `<option>${esc(m)}</option>`).join("");
   });
+  document.querySelectorAll(".paidby-select").forEach((sel) => {
+    sel.innerHTML = c.members.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("") +
+      `<option value="Split">Split 50/50</option>`;
+  });
   const accounts = `<option value="">—</option>` +
     c.accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${esc(a.currency)})</option>`).join("");
   document.querySelectorAll(".account-select").forEach((sel) => (sel.innerHTML = accounts));
@@ -638,7 +642,7 @@ $("#spend-open").addEventListener("click", () => {
   const f = $("#spend-form");
   f.reset();
   f.occurred_on.value = today();
-  f.spent_by.value = defaultPerson();
+  f.spent_by.value = isJoint() ? "Split" : state.owner;
   $("#spend-dialog").showModal();
   f.amount.focus();
 });
@@ -648,7 +652,7 @@ $("#spend-form").addEventListener("submit", async (ev) => {
   try {
     const body = formData(ev.target, ["amount", "envelope_id"]);
     await postJson("/api/spending", body);
-    localStorageSet("paidBy", body.spent_by);
+    if (body.spent_by !== "Split") localStorageSet("paidBy", body.spent_by);
     $("#spend-dialog").close();
     toast("Expense saved ✓");
     loadMoney();
@@ -662,7 +666,7 @@ function renderSpending(lines) {
   $("#spend-list").innerHTML = mine.length
     ? mine.map((l) => `
       <li>
-        <div><strong>${esc(l.description)}</strong><div class="muted small">${esc(l.envelope)} · ${esc(l.spent_by || "")} · ${fmtDate(l.occurred_on)}${l.source === "receipt" ? " · receipt" : ""}</div></div>
+        <div><strong>${esc(l.description)}</strong><div class="muted small">${esc(l.envelope)} · ${esc(l.spent_by || "")} · ${fmtDate(l.occurred_on)}${l.source === "receipt" ? " · receipt" : ""}${l.is_split || l.split_of ? ' · <span class="tag">split</span>' : ""}</div></div>
         <span class="amount">${money(-l.amount)}</span>
         ${l.source === "manual" ? `<button type="button" class="icon-btn" data-del-spend="${l.id}" aria-label="Delete">✕</button>` : `<span class="icon-btn"></span>`}
       </li>`).join("")
@@ -800,17 +804,7 @@ function renderFixed(all) {
     : `<li class="muted small">No bills yet — add rent, phone, subscriptions…</li>`;
 
   document.querySelectorAll("[data-pay-fixed]").forEach((b) =>
-    b.addEventListener("click", async () => {
-      const f = bills.find((x) => x.id === Number(b.dataset.payFixed));
-      if (!confirm(`Mark ${f.name} (${money(f.amount, f.currency)}) as paid today?`)) return;
-      try {
-        await postJson(`/api/fixed-expenses/${f.id}/pay`, { paid_on: today(), paid_by: defaultPerson() });
-        toast("Marked as paid ✓");
-        loadMoney();
-      } catch (err) {
-        toast(err.message);
-      }
-    }));
+    b.addEventListener("click", () => openPayDialog(bills.find((x) => x.id === Number(b.dataset.payFixed)))));
   document.querySelectorAll("[data-toggle-fixed]").forEach((b) =>
     b.addEventListener("click", async () => {
       const f = bills.find((x) => x.id === Number(b.dataset.toggleFixed));
@@ -830,6 +824,35 @@ function renderFixed(all) {
   document.querySelectorAll("[data-del-fixed]").forEach((b) =>
     b.addEventListener("click", () => removeThing(`/api/fixed-expenses/${b.dataset.delFixed}`, "Delete this bill?")));
 }
+
+function openPayDialog(bill) {
+  const f = $("#pay-form");
+  f.reset();
+  $("#pay-title").textContent = `Pay ${bill.name}`;
+  f.id.value = bill.id;
+  f.amount.value = Number(bill.amount).toFixed(2);
+  f.paid_on.value = today();
+  f.paid_by.value = bill.owner === "Conjunta" ? "Split" : bill.owner;
+  $("#pay-hint").textContent = bill.envelope
+    ? `Comes out of the ${bill.envelope} envelope. Split 50/50 records half for each of you.`
+    : "This bill isn't linked to an envelope, so no envelope balance changes.";
+  $("#pay-dialog").showModal();
+}
+
+$("#pay-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  try {
+    await postJson(`/api/fixed-expenses/${f.id.value}/pay`, {
+      paid_on: f.paid_on.value, paid_by: f.paid_by.value, amount: Number(f.amount.value),
+    });
+    $("#pay-dialog").close();
+    toast("Marked as paid ✓");
+    loadMoney();
+  } catch (err) {
+    toast(err.message);
+  }
+});
 
 // ----- goals -----
 

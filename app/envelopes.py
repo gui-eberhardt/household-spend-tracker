@@ -255,22 +255,69 @@ def delete_allocation(conn: psycopg.Connection, allocation_id: int) -> bool:
 # ---------- spending ----------
 
 
+MEMBERS = ("Guilherme", "Lazia")
+
+
+def _halves(amount: float) -> tuple[float, float]:
+    first = round(round(amount, 2) / 2 + 0.004, 2)  # the odd cent goes to the first half
+    return first, round(round(amount, 2) - first, 2)
+
+
+def _shares(conn: psycopg.Connection, env: dict, paid_by: str, amount: float) -> list[tuple[int | None, str, float]]:
+    """(envelope_id, person, amount) for each part of a payment.
+
+    Split 50/50: a joint envelope pays both halves (one per person); a personal
+    envelope pays its owner's half and the other half comes from the other
+    person's envelope with the same name (e.g. each one's 'Transport')."""
+    if paid_by != "Split":
+        return [(env["id"] if env else None, paid_by, round(amount, 2))]
+    a, b = _halves(amount)
+    if env is None or env["owner"] == "Conjunta":
+        eid = env["id"] if env else None
+        return [(eid, "Guilherme", a), (eid, "Lazia", b)]
+    other = next(m for m in MEMBERS if m != env["owner"])
+    twin = conn.execute(
+        "SELECT id FROM envelopes WHERE active AND owner = %s AND lower(name) = lower(%s) ORDER BY id LIMIT 1",
+        (other, env["name"]),
+    ).fetchone()
+    if not twin:
+        raise ValueError(f"{other} has no '{env['name']}' envelope to pay the other half from")
+    return [(env["id"], env["owner"], a), (twin["id"], other, b)]
+
+
+def _insert_parts(conn: psycopg.Connection, parts, *, occurred_on: date, description: str, currency: str,
+                  category: str | None, fixed_expense_id: int | None = None) -> int:
+    first_id = None
+    for envelope_id, person, amount in parts:
+        cat = category
+        if cat is None:
+            row = conn.execute("SELECT name FROM envelopes WHERE id = %s", (envelope_id,)).fetchone()
+            cat = row["name"] if row else None
+        tx = conn.execute(
+            """INSERT INTO transactions (occurred_on, description, amount, currency, category, source,
+                                         envelope_id, spent_by, fixed_expense_id, split_of)
+               VALUES (%s, %s, %s, %s, %s, 'manual', %s, %s, %s, %s) RETURNING id""",
+            (occurred_on, description, -amount, currency, cat, envelope_id, person, fixed_expense_id, first_id),
+        ).fetchone()["id"]
+        first_id = first_id or tx
+    return first_id
+
+
 def spend(conn: psycopg.Connection, body: SpendIn) -> int:
     env = get_envelope(conn, body.envelope_id)
     if not env or not env["active"]:
         raise ValueError("Unknown envelope")
-    return conn.execute(
-        """INSERT INTO transactions (occurred_on, description, amount, currency, category, source, envelope_id, spent_by)
-           VALUES (%s, %s, %s, 'EUR', %s, 'manual', %s, %s) RETURNING id""",
-        (body.occurred_on, body.description.strip(), -round(body.amount, 2), env["name"], env["id"], body.spent_by),
-    ).fetchone()["id"]
+    parts = _shares(conn, env, body.spent_by, body.amount)
+    return _insert_parts(conn, parts, occurred_on=body.occurred_on, description=body.description.strip(),
+                         currency="EUR", category=None)
 
 
 def list_spending(conn: psycopg.Connection, on: date) -> list[dict]:
     start, end = week_bounds(on)
     rows = conn.execute(
         """SELECT t.id, t.occurred_on, t.description, t.amount, t.source, t.spent_by, t.receipt_id,
-                  t.envelope_id, e.name AS envelope, e.owner
+                  t.envelope_id, e.name AS envelope, e.owner, t.split_of,
+                  EXISTS (SELECT 1 FROM transactions h WHERE h.split_of = t.id) AS is_split
            FROM transactions t JOIN envelopes e ON e.id = t.envelope_id
            WHERE t.occurred_on >= %s AND t.occurred_on < %s
            ORDER BY t.occurred_on DESC, t.id DESC""",
@@ -280,10 +327,16 @@ def list_spending(conn: psycopg.Connection, on: date) -> list[dict]:
 
 
 def delete_spending(conn: psycopg.Connection, transaction_id: int) -> bool:
-    """Only manual lines; a receipt's line goes away when the receipt is deleted."""
-    return conn.execute(
-        "DELETE FROM transactions WHERE id = %s AND source = 'manual'", (transaction_id,)
-    ).rowcount > 0
+    """Only manual lines; a receipt's line goes away when the receipt is deleted.
+    Deleting either half of a split removes both halves."""
+    row = conn.execute(
+        "SELECT COALESCE(split_of, id) AS root FROM transactions WHERE id = %s AND source = 'manual'",
+        (transaction_id,),
+    ).fetchone()
+    if not row:
+        return False
+    conn.execute("DELETE FROM transactions WHERE id = %s", (row["root"],))  # halves cascade
+    return True
 
 
 def pay_bill(conn: psycopg.Connection, fixed_id: int, body: PayBillIn) -> int | None:
@@ -292,13 +345,11 @@ def pay_bill(conn: psycopg.Connection, fixed_id: int, body: PayBillIn) -> int | 
     ).fetchone()
     if not bill:
         return None
+    env = get_envelope(conn, bill["envelope_id"]) if bill["envelope_id"] else None
     amount = round(body.amount if body.amount else _f(bill["amount"]), 2)
-    return conn.execute(
-        """INSERT INTO transactions (occurred_on, description, amount, currency, category, source,
-                                     envelope_id, spent_by, fixed_expense_id)
-           VALUES (%s, %s, %s, %s, 'Bills', 'manual', %s, %s, %s) RETURNING id""",
-        (body.paid_on, bill["name"], -amount, bill["currency"], bill["envelope_id"], body.paid_by, bill["id"]),
-    ).fetchone()["id"]
+    parts = _shares(conn, env, body.paid_by, amount)
+    return _insert_parts(conn, parts, occurred_on=body.paid_on, description=bill["name"],
+                         currency=bill["currency"].strip(), category="Bills", fixed_expense_id=bill["id"])
 
 
 def record_receipt(conn: psycopg.Connection, receipt_id: int, store: str, purchased_on: date,

@@ -159,15 +159,18 @@ class AllocationIn(BaseModel):
     lines: list[AllocationLine] = Field(min_length=1)
 
 
+PaidBy = Literal["Guilherme", "Lazia", "Split"]  # Split = 50/50 between both
+
+
 class SpendIn(BaseModel):
     envelope_id: int
     amount: float = Field(gt=0, description="Positive number; stored as money out")
     description: str = Field(min_length=1, max_length=120)
-    spent_by: Member
+    spent_by: PaidBy
     occurred_on: date
 
 
 class PayBillIn(BaseModel):
     paid_on: date
-    paid_by: Member
+    paid_by: PaidBy
     amount: float | None = Field(default=None, gt=0, description="Defaults to the bill amount")

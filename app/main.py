@@ -354,7 +354,10 @@ def remove_spending(transaction_id: int, conn: Conn):
 
 @app.post("/api/fixed-expenses/{fixed_id}/pay", status_code=201, dependencies=[Auth])
 def pay_fixed(fixed_id: int, body: PayBillIn, conn: Conn):
-    tx = env.pay_bill(conn, fixed_id, body)
+    try:
+        tx = env.pay_bill(conn, fixed_id, body)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     if tx is None:
         raise HTTPException(404, "Bill not found")
     return {"id": tx}

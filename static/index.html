@@ -335,9 +335,22 @@
       <label>Date <input name="occurred_on" type="date" required></label>
       <label class="span-all">Envelope <select name="envelope_id" id="spend-envelope" required></select></label>
       <label class="span-all">What <input name="description" placeholder="e.g. Bread, Leap top-up" required></label>
-      <label class="span-all">Paid by <select name="spent_by" class="member-select"></select></label>
+      <label class="span-all">Paid by <select name="spent_by" class="paidby-select"></select></label>
       <button type="button" class="btn ghost" data-close>Cancel</button>
       <button type="submit" class="btn primary" value="save">Save</button>
+    </form>
+  </dialog>
+
+  <dialog id="pay-dialog" class="sheet">
+    <form id="pay-form" method="dialog" class="fields">
+      <h2 class="span-all" id="pay-title">Pay bill</h2>
+      <input type="hidden" name="id">
+      <label>Amount <input name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
+      <label>Paid on <input name="paid_on" type="date" required></label>
+      <label class="span-all">Paid by <select name="paid_by" class="paidby-select"></select></label>
+      <p class="muted small span-all" id="pay-hint"></p>
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary" value="save">Mark as paid</button>
     </form>
   </dialog>
 

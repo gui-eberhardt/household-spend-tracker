@@ -145,3 +145,44 @@ def test_edit_and_archive_envelope(client):
     assert client.delete(f"/api/envelopes/{eid}").status_code == 200
     assert "Gym" not in by_name(client, "Lazia")
     assert client.get("/api/week?person=Stranger").status_code == 422
+
+
+def test_split_expense_and_bill(client):
+    client.post("/api/envelopes/setup")
+    joint = by_name(client)
+    gro, bills_env = joint["Groceries"]["id"], joint["Home bills"]["id"]
+
+    # Joint envelope: both halves come from the joint pot, one per person.
+    r = client.post("/api/spending", json={"envelope_id": gro, "amount": 10.01, "description": "Takeaway",
+                                           "spent_by": "Split", "occurred_on": str(TODAY)})
+    assert r.status_code == 201, r.text
+    lines = client.get(f"/api/spending?on={TODAY}").json()
+    assert sorted((l["spent_by"], l["amount"]) for l in lines) == [("Guilherme", -5.01), ("Lazia", -5.0)]
+    assert by_name(client)["Groceries"]["balance"] == -10.01
+
+    # Deleting one half removes both.
+    assert client.delete(f"/api/spending/{lines[0]['id']}").status_code == 200
+    assert client.get(f"/api/spending?on={TODAY}").json() == []
+
+    # Personal envelope: the other half comes from the other person's envelope with the same name.
+    g_transport = by_name(client, "Guilherme")["Transport"]["id"]
+    client.post("/api/spending", json={"envelope_id": g_transport, "amount": 30, "description": "Taxi",
+                                       "spent_by": "Split", "occurred_on": str(TODAY)})
+    assert by_name(client, "Guilherme")["Transport"]["balance"] == -15
+    assert by_name(client, "Lazia")["Transport"]["balance"] == -15
+
+    g_subs_free = client.post("/api/envelopes", json={"name": "Gym", "owner": "Guilherme",
+                                                      "plans": {"Guilherme": 10}}).json()["id"]
+    r = client.post("/api/spending", json={"envelope_id": g_subs_free, "amount": 30, "description": "Gym",
+                                           "spent_by": "Split", "occurred_on": str(TODAY)})
+    assert r.status_code == 422 and "Lazia has no" in r.json()["detail"]
+
+    # Bills can be split too.
+    rent = client.post("/api/fixed-expenses", json={"name": "Rent", "category": "Rent", "amount": 1300,
+                                                    "envelope_id": bills_env}).json()["id"]
+    assert client.post(f"/api/fixed-expenses/{rent}/pay",
+                       json={"paid_on": str(TODAY), "paid_by": "Split"}).status_code == 201
+    rent_lines = [l for l in client.get(f"/api/spending?on={TODAY}").json() if l["description"] == "Rent"]
+    assert sorted(l["spent_by"] for l in rent_lines) == ["Guilherme", "Lazia"]
+    assert {l["amount"] for l in rent_lines} == {-650}
+    assert by_name(client)["Home bills"]["balance"] == -1300

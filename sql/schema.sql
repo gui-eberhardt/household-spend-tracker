@@ -274,3 +274,6 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS envelope_id INTEGER REFERENCES
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS spent_by TEXT;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS fixed_expense_id INTEGER REFERENCES fixed_expenses(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS transactions_envelope ON transactions (envelope_id);
+
+-- A bill or expense split 50/50 is stored as two halves; the second points to the first.
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS split_of INTEGER REFERENCES transactions(id) ON DELETE CASCADE;
