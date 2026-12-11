@@ -245,13 +245,26 @@
             <details class="add">
               <summary>+ Add bill</summary>
               <form id="fixed-form" class="fields">
+                <label class="span-all">Paid with
+                  <select name="pay_method" id="fixed-method">
+                    <option value="recurring">Monthly bill</option>
+                    <option value="paylater">Revolut Pay Later (3 payments)</option>
+                    <option value="card">Credit card in installments</option>
+                  </select>
+                </label>
                 <label>Name <input name="name" placeholder="e.g. Rent" required></label>
                 <label>Category <select name="category" id="fixed-category"></select></label>
-                <label>Amount <input name="amount" type="number" step="0.01" min="0" inputmode="decimal" required></label>
-                <label>Due day <input name="due_day" type="number" min="1" max="31" inputmode="numeric" placeholder="1–31"></label>
+                <label data-for="recurring">Amount <input name="amount" type="number" step="0.01" min="0" inputmode="decimal" required></label>
+                <label data-for="recurring">Due day <input name="due_day" type="number" min="1" max="31" inputmode="numeric" placeholder="1–31"></label>
+                <label data-for="paylater card">Purchase total <input name="purchase_total" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
+                <label data-for="card">Installments <input name="installments" type="number" min="2" max="48" inputmode="numeric" required></label>
+                <label data-for="card">Already paid <input name="installments_before" type="number" min="0" max="47" inputmode="numeric" value="0"></label>
+                <label data-for="paylater card"><span id="first-due-label">Purchase date</span> <input name="first_due" type="date" required></label>
+                <label data-for="paylater">First payment by <select name="first_paid_by" class="paidby-select"></select></label>
                 <label>Currency <select name="currency"><option>EUR</option><option>BRL</option></select></label>
                 <label>Paid from envelope <select name="envelope_id" id="fixed-envelope"></select></label>
                 <input type="hidden" name="owner">
+                <p class="muted small span-all" id="fixed-hint"></p>
                 <button type="submit" class="btn primary span-all">Save bill</button>
               </form>
             </details>

@@ -277,3 +277,15 @@ CREATE INDEX IF NOT EXISTS transactions_envelope ON transactions (envelope_id);
 
 -- A bill or expense split 50/50 is stored as two halves; the second points to the first.
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS split_of INTEGER REFERENCES transactions(id) ON DELETE CASCADE;
+
+-- Bills can also be purchases paid in installments:
+--   paylater: Revolut Pay Later, 3 payments (purchase day, +30 and +60 days)
+--   card:     Brazilian credit card, N monthly installments
+-- `amount` is one installment; the bill ends by itself after the last one.
+ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS pay_method TEXT NOT NULL DEFAULT 'recurring'
+    CHECK (pay_method IN ('recurring', 'paylater', 'card'));
+ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS installments SMALLINT CHECK (installments BETWEEN 2 AND 48);
+ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS installments_before SMALLINT NOT NULL DEFAULT 0;  -- paid before it was added here
+ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS purchase_total NUMERIC(12, 2);
+ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS next_due_start DATE;  -- due date of the first installment paid through the app
+ALTER TABLE fixed_expenses ADD COLUMN IF NOT EXISTS finished_on DATE;

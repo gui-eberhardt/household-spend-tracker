@@ -416,6 +416,7 @@ function fillMoneySelects() {
   $("#env-owner").innerHTML = [...c.members, "Conjunta"].map((o) => `<option value="${o}">${ownerLabel(o)}</option>`).join("");
   document.querySelectorAll("#income-form [name=received_on]").forEach((el) => (el.value ||= today()));
   renderOwnerSwitch();
+  updateFixedMethod();
 }
 
 function renderOwnerSwitch() {
@@ -793,14 +794,22 @@ function renderFixed(all) {
   const bills = all.filter((f) => f.owner === state.owner);
   $("#fixed-form [name=owner]").value = state.owner;
   $("#m-fixed-list").innerHTML = bills.length
-    ? bills.map((f) => `
+    ? bills.map((f) => {
+        const inst = f.pay_method !== "recurring" && f.installments;
+        const method = f.pay_method === "paylater" ? "Pay Later" : "card";
+        const meta = inst
+          ? `${method} · ${f.paid_count}/${f.installments} paid · next ${fmtDate(f.next_due)} · ${money(f.remaining_amount, f.currency)} left`
+          : `${f.due_day ? `day ${f.due_day}` : esc(f.category)}${f.paid_on ? ` · <span class="ok">paid ${fmtDate(f.paid_on)}</span>` : ""}`;
+        const canPay = f.active && (inst ? f.next_no : !f.paid_on);
+        return `
       <li class="${f.active ? "" : "paused"}">
-        <div><strong>${esc(f.name)}</strong><div class="muted small">${f.due_day ? `day ${f.due_day}` : esc(f.category)}${f.envelope ? " · " + esc(f.envelope) : ""}${f.active ? "" : " · paused"}${f.paid_on ? ` · <span class="ok">paid ${fmtDate(f.paid_on)}</span>` : ""}</div></div>
-        <span class="amount">${money(f.amount, f.currency)}</span>
-        ${f.active && !f.paid_on ? `<button type="button" class="chip-btn" data-pay-fixed="${f.id}">Pay</button>` : ""}
-        <button type="button" class="icon-btn" data-toggle-fixed="${f.id}" aria-label="${f.active ? "Pause" : "Resume"}">${f.active ? "❚❚" : "▶"}</button>
+        <div><strong>${esc(f.name)}</strong><div class="muted small">${meta}${f.envelope ? " · " + esc(f.envelope) : ""}${f.active ? "" : " · paused"}</div></div>
+        <span class="amount">${money(inst ? f.next_amount : f.amount, f.currency)}</span>
+        ${canPay ? `<button type="button" class="chip-btn" data-pay-fixed="${f.id}">${inst ? `Pay ${f.next_no}/${f.installments}` : "Pay"}</button>` : ""}
+        ${inst ? "" : `<button type="button" class="icon-btn" data-toggle-fixed="${f.id}" aria-label="${f.active ? "Pause" : "Resume"}">${f.active ? "❚❚" : "▶"}</button>`}
         <button type="button" class="icon-btn" data-del-fixed="${f.id}" aria-label="Delete">✕</button>
-      </li>`).join("")
+      </li>`;
+      }).join("")
     : `<li class="muted small">No bills yet — add rent, phone, subscriptions…</li>`;
 
   document.querySelectorAll("[data-pay-fixed]").forEach((b) =>
@@ -828,9 +837,10 @@ function renderFixed(all) {
 function openPayDialog(bill) {
   const f = $("#pay-form");
   f.reset();
-  $("#pay-title").textContent = `Pay ${bill.name}`;
+  const inst = bill.pay_method !== "recurring" && bill.installments;
+  $("#pay-title").textContent = inst ? `Pay ${bill.name} ${bill.next_no}/${bill.installments}` : `Pay ${bill.name}`;
   f.id.value = bill.id;
-  f.amount.value = Number(bill.amount).toFixed(2);
+  f.amount.value = Number(inst ? bill.next_amount : bill.amount).toFixed(2);
   f.paid_on.value = today();
   f.paid_by.value = bill.owner === "Conjunta" ? "Split" : bill.owner;
   $("#pay-hint").textContent = bill.envelope
@@ -922,13 +932,14 @@ async function removeThing(path, question) {
   }
 }
 
-function moneyForm(selector, path, numeric) {
+function moneyForm(selector, path, numeric, afterReset) {
   $(selector).addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const form = ev.target;
     try {
       await postJson(path, formData(form, numeric));
       form.reset();
+      afterReset?.();
       form.closest("details").open = false;
       toast("Saved ✓");
       await loadConfig(); // new sources / accounts for the dropdowns
@@ -939,11 +950,34 @@ function moneyForm(selector, path, numeric) {
   });
 }
 
+// Bill form: show the fields for the chosen payment method.
+const METHOD_HINTS = {
+  recurring: "",
+  paylater: "Split into 3 payments: today, +30 and +60 days. The first one is recorded now; it disappears after the third.",
+  card: "Split into equal monthly installments. It disappears after the last one is paid.",
+};
+function updateFixedMethod() {
+  const f = $("#fixed-form");
+  const method = f.pay_method.value;
+  f.querySelectorAll("[data-for]").forEach((label) => {
+    const show = label.dataset.for.split(" ").includes(method);
+    label.hidden = !show;
+    label.querySelectorAll("input, select").forEach((el) => (el.disabled = !show));
+  });
+  $("#first-due-label").textContent = method === "card" ? "Next installment on" : "Purchase date";
+  if (method !== "recurring" && !f.first_due.value) f.first_due.value = today();
+  f.currency.value = method === "card" ? "BRL" : "EUR";
+  if (method === "paylater") f.first_paid_by.value = defaultPerson();
+  $("#fixed-hint").textContent = METHOD_HINTS[method];
+}
+$("#fixed-method").addEventListener("change", updateFixedMethod);
+
 // Hidden fields (person / owner) are filled from the open tab right before sending.
 $("#income-form").addEventListener("submit", (ev) => (ev.target.person.value = state.owner), true);
 $("#fixed-form").addEventListener("submit", (ev) => (ev.target.owner.value = state.owner), true);
 moneyForm("#income-form", "/api/incomes", ["amount"]);
-moneyForm("#fixed-form", "/api/fixed-expenses", ["amount", "due_day", "envelope_id"]);
+moneyForm("#fixed-form", "/api/fixed-expenses",
+  ["amount", "due_day", "envelope_id", "purchase_total", "installments", "installments_before"], updateFixedMethod);
 moneyForm("#goal-form", "/api/goals", ["target_amount", "account_id"]);
 
 // ---------- helpers ----------

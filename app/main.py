@@ -203,7 +203,10 @@ def get_fixed(conn: Conn):
 def create_fixed(body: FixedExpenseIn, conn: Conn):
     _check_account(conn, body.account_id)
     _check_envelope(conn, body.envelope_id)
-    return {"id": finance.create_fixed(conn, body)}
+    try:
+        return {"id": finance.create_fixed(conn, body)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.put("/api/fixed-expenses/{fixed_id}", dependencies=[Auth])

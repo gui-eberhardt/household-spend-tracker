@@ -108,13 +108,20 @@ class IncomeIn(BaseModel):
 class FixedExpenseIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     category: str = Field(min_length=1, max_length=40)
-    amount: float = Field(ge=0)
+    amount: float = Field(default=0, ge=0, description="Monthly amount, or one installment")
     currency: Currency = "EUR"
     due_day: int | None = Field(default=None, ge=1, le=31)
     account_id: int | None = None
     active: bool = True
     owner: Owner = "Conjunta"
     envelope_id: int | None = None
+    # Installment purchases (ignored for normal recurring bills)
+    pay_method: Literal["recurring", "paylater", "card"] = "recurring"
+    installments: int | None = Field(default=None, ge=2, le=48)
+    installments_before: int = Field(default=0, ge=0, description="Already paid before adding it here")
+    purchase_total: float | None = Field(default=None, gt=0)
+    first_due: date | None = Field(default=None, description="Purchase date (Pay Later) or next installment date (card)")
+    first_paid_by: Literal["Guilherme", "Lazia", "Split"] | None = None
 
 
 class GoalIn(BaseModel):

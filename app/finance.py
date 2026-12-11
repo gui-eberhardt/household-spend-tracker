@@ -8,6 +8,7 @@ from decimal import Decimal
 
 import psycopg
 
+from app import installments as inst
 from app.repository import month_bounds
 from app.schemas import AccountIn, FixedExpenseIn, GoalIn, IncomeIn, SavingsEntryIn
 
@@ -86,27 +87,69 @@ def delete_income(conn: psycopg.Connection, income_id: int) -> bool:
 
 
 def list_fixed(conn: psycopg.Connection) -> list[dict]:
+    """Recurring bills plus installment purchases that still have payments left."""
     rows = conn.execute(
         """SELECT f.id, f.name, f.category, f.amount, f.currency, f.due_day, f.active,
                   f.account_id, a.name AS account, f.owner, f.envelope_id, e.name AS envelope,
+                  f.pay_method, f.installments, f.installments_before, f.purchase_total, f.next_due_start,
                   (SELECT max(t.occurred_on) FROM transactions t
                     WHERE t.fixed_expense_id = f.id
                       AND date_trunc('month', t.occurred_on) = date_trunc('month', CURRENT_DATE)) AS paid_on
            FROM fixed_expenses f
            LEFT JOIN accounts a ON a.id = f.account_id
            LEFT JOIN envelopes e ON e.id = f.envelope_id
+           WHERE f.finished_on IS NULL
            ORDER BY f.active DESC, f.due_day NULLS LAST, f.name"""
     ).fetchall()
-    return [_row_floats(r) for r in rows]
+    out = []
+    for r in rows:
+        r = _row_floats(r)
+        r.update(inst.progress(conn, r))
+        out.append(r)
+    return out
 
 
 def create_fixed(conn: psycopg.Connection, f: FixedExpenseIn) -> int:
-    return conn.execute(
-        """INSERT INTO fixed_expenses (name, category, amount, currency, due_day, account_id, active, owner, envelope_id)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (f.name.strip(), f.category, round(f.amount, 2), f.currency, f.due_day, f.account_id, f.active,
-         f.owner, f.envelope_id),
+    if f.pay_method == "recurring":
+        return conn.execute(
+            """INSERT INTO fixed_expenses (name, category, amount, currency, due_day, account_id, active, owner, envelope_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (f.name.strip(), f.category, round(f.amount, 2), f.currency, f.due_day, f.account_id, f.active,
+             f.owner, f.envelope_id),
+        ).fetchone()["id"]
+
+    # Installment purchase
+    if f.pay_method == "paylater":
+        n, before = inst.PAYLATER_INSTALLMENTS, 0
+    else:
+        if not f.installments:
+            raise ValueError("How many installments?")
+        n, before = f.installments, f.installments_before
+    if before >= n:
+        raise ValueError("All installments are already paid")
+    total = f.purchase_total or (round(f.amount * n, 2) if f.amount else None)
+    if not total:
+        raise ValueError("Enter the purchase total")
+    per = inst.split_amount(total, n)
+    start = f.first_due or date.today()
+
+    bill_id = conn.execute(
+        """INSERT INTO fixed_expenses (name, category, amount, currency, due_day, account_id, active, owner,
+                                       envelope_id, pay_method, installments, installments_before,
+                                       purchase_total, next_due_start)
+           VALUES (%s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+        (f.name.strip(), f.category, per, f.currency, start.day, f.account_id, f.owner, f.envelope_id,
+         f.pay_method, n, before, round(total, 2), start),
     ).fetchone()["id"]
+
+    if f.pay_method == "paylater":
+        # The first Pay Later payment leaves on the purchase day.
+        from app.envelopes import pay_bill
+        from app.schemas import PayBillIn
+
+        payer = f.first_paid_by or (f.owner if f.owner != "Conjunta" else "Split")
+        pay_bill(conn, bill_id, PayBillIn(paid_on=start, paid_by=payer))
+    return bill_id
 
 
 def update_fixed(conn: psycopg.Connection, fixed_id: int, f: FixedExpenseIn) -> bool:

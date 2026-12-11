@@ -10,6 +10,7 @@ from decimal import Decimal
 
 import psycopg
 
+from app import installments as inst
 from app.schemas import AllocationIn, EnvelopeIn, PayBillIn, SpendIn
 
 WEEK_STARTS_ON = 4  # Friday (Monday = 0)
@@ -341,15 +342,35 @@ def delete_spending(conn: psycopg.Connection, transaction_id: int) -> bool:
 
 def pay_bill(conn: psycopg.Connection, fixed_id: int, body: PayBillIn) -> int | None:
     bill = conn.execute(
-        "SELECT id, name, amount, currency, envelope_id FROM fixed_expenses WHERE id = %s", (fixed_id,)
+        """SELECT id, name, amount, currency, envelope_id, pay_method, installments, installments_before,
+                  purchase_total, next_due_start, finished_on
+           FROM fixed_expenses WHERE id = %s""",
+        (fixed_id,),
     ).fetchone()
     if not bill:
         return None
     env = get_envelope(conn, bill["envelope_id"]) if bill["envelope_id"] else None
-    amount = round(body.amount if body.amount else _f(bill["amount"]), 2)
+
+    description, number = bill["name"], None
+    default_amount = _f(bill["amount"])
+    if bill["pay_method"] != "recurring" and bill["installments"]:
+        if bill["finished_on"]:
+            raise ValueError("All installments are already paid")
+        number = inst.paid_count(conn, bill) + 1
+        if number > bill["installments"]:
+            raise ValueError("All installments are already paid")
+        description = f"{bill['name']} {number}/{bill['installments']}"
+        default_amount = inst.installment_amount(bill, number)
+
+    amount = round(body.amount if body.amount else default_amount, 2)
     parts = _shares(conn, env, body.paid_by, amount)
-    return _insert_parts(conn, parts, occurred_on=body.paid_on, description=bill["name"],
-                         currency=bill["currency"].strip(), category="Bills", fixed_expense_id=bill["id"])
+    tx = _insert_parts(conn, parts, occurred_on=body.paid_on, description=description,
+                       currency=bill["currency"].strip(), category="Bills", fixed_expense_id=bill["id"])
+    if number is not None and number == bill["installments"]:
+        # Last installment: the purchase is done and leaves the list by itself.
+        conn.execute("UPDATE fixed_expenses SET active = FALSE, finished_on = %s WHERE id = %s",
+                     (body.paid_on, bill["id"]))
+    return tx
 
 
 def record_receipt(conn: psycopg.Connection, receipt_id: int, store: str, purchased_on: date,
