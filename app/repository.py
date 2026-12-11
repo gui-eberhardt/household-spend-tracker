@@ -210,6 +210,9 @@ def save_receipt(conn: psycopg.Connection, receipt: ConfirmReceipt) -> int:
 
 
 def delete_receipt(conn: psycopg.Connection, receipt_id: int) -> bool:
+    # Its envelope spending goes with it; a bank line that was matched to it stays.
+    conn.execute("DELETE FROM transactions WHERE receipt_id = %s AND source = 'receipt'", (receipt_id,))
+    conn.execute("UPDATE transactions SET receipt_id = NULL WHERE receipt_id = %s", (receipt_id,))
     return conn.execute("DELETE FROM receipts WHERE id = %s", (receipt_id,)).rowcount > 0
 
 

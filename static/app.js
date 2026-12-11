@@ -68,6 +68,7 @@ async function loadConfig() {
   $("#r-paid-by").innerHTML = state.config.members
     .map((m) => `<option ${m === last ? "selected" : ""}>${esc(m)}</option>`)
     .join("");
+  fillMoneySelects();
 }
 
 async function start() {
@@ -88,10 +89,11 @@ $("#month").addEventListener("change", () => showTab(state.tab));
 function showTab(tab) {
   state.tab = tab;
   document.querySelectorAll(".tabbar button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
-  ["scan", "receipts", "summary"].forEach((t) => ($(`#tab-${t}`).hidden = t !== tab));
+  ["scan", "receipts", "summary", "money"].forEach((t) => ($(`#tab-${t}`).hidden = t !== tab));
   $("#month").style.visibility = tab === "scan" ? "hidden" : "visible";
   if (tab === "receipts") loadReceipts().catch((e) => toast(e.message));
   if (tab === "summary") loadSummary().catch((e) => toast(e.message));
+  if (tab === "money") loadMoney().catch((e) => toast(e.message));
 }
 
 // ---------- scan ----------
@@ -373,6 +375,553 @@ function renderBars(sel, rows) {
         .join("")
     : `<li class="muted small">No data</li>`;
 }
+
+// ---------- money: envelopes, payday, bills, goals ----------
+
+const OWNERS = ["Guilherme", "Lazia", "Conjunta"];
+const ownerLabel = (o) => (o === "Conjunta" ? "Joint" : o);
+const money = (n, ccy = "EUR") => {
+  const v = Number(n || 0);
+  const sign = v < 0 ? "-" : "";
+  return `${sign}${ccy === "BRL" ? "R$" : "€"}${Math.abs(v).toLocaleString("en-IE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+const today = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+state.owner = localStorageGet("owner") || "Conjunta";
+state.envelopes = [];
+state.goals = [];
+
+const isJoint = () => state.owner === "Conjunta";
+// Who is paying when the joint view is open: the last person used on this phone.
+const defaultPerson = () =>
+  isJoint() ? localStorageGet("paidBy") || state.config.members[0] : state.owner;
+
+function fillMoneySelects() {
+  const c = state.config;
+  document.querySelectorAll(".member-select").forEach((sel) => {
+    sel.innerHTML = c.members.map((m) => `<option>${esc(m)}</option>`).join("");
+  });
+  const accounts = `<option value="">—</option>` +
+    c.accounts.map((a) => `<option value="${a.id}">${esc(a.name)} (${esc(a.currency)})</option>`).join("");
+  document.querySelectorAll(".account-select").forEach((sel) => (sel.innerHTML = accounts));
+  $("#fixed-category").innerHTML = c.fixed_categories.map((x) => `<option>${esc(x)}</option>`).join("");
+  $("#source-list").innerHTML = [...new Set(c.income_sources.map((x) => x.source))]
+    .map((x) => `<option value="${esc(x)}">`).join("");
+  $("#env-owner").innerHTML = [...c.members, "Conjunta"].map((o) => `<option value="${o}">${ownerLabel(o)}</option>`).join("");
+  document.querySelectorAll("#income-form [name=received_on]").forEach((el) => (el.value ||= today()));
+  renderOwnerSwitch();
+}
+
+function renderOwnerSwitch() {
+  const owners = ["Conjunta", ...state.config.members];
+  $("#owner-switch").innerHTML = owners
+    .map((o) => `<button type="button" role="tab" data-owner="${o}" class="${o === state.owner ? "active" : ""}">${ownerLabel(o)}</button>`)
+    .join("");
+  document.querySelectorAll("#owner-switch button").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.owner = b.dataset.owner;
+      localStorageSet("owner", state.owner);
+      renderOwnerSwitch();
+      loadMoney().catch((e) => toast(e.message));
+    }));
+}
+
+// Form → JSON: empty strings become null, numbers become numbers.
+function formData(form, numeric = []) {
+  const data = {};
+  for (const [k, v] of new FormData(form).entries()) {
+    const val = String(v).trim();
+    data[k] = val === "" ? null : numeric.includes(k) ? Number(val) : val;
+  }
+  return data;
+}
+
+async function loadMoney() {
+  const month = $("#month").value;
+  const t = today();
+  const view = isJoint() ? "joint" : "person";
+  document.querySelectorAll("#tab-money [data-view]").forEach((el) => (el.hidden = el.dataset.view !== view));
+
+  const requests = [
+    api(`/api/envelopes?on=${t}`),
+    api(`/api/spending?on=${t}`),
+    api("/api/fixed-expenses"),
+    api("/api/goals"),
+    isJoint() ? api(`/api/money/summary?month=${month}`) : api(`/api/week?person=${state.owner}&on=${t}`),
+    isJoint() ? null : api(`/api/incomes?month=${month}`),
+  ];
+  const [envData, spending, fixed, goals, extra, incomes] = await Promise.all(requests);
+  state.envelopes = envData.envelopes;
+  state.goals = goals;
+
+  renderEnvelopes(envData);
+  renderSpending(spending);
+  renderFixed(fixed);
+  renderGoals(goals);
+  fillEnvelopeSelects();
+  if (isJoint()) {
+    renderMoneySummary(extra);
+    renderContrib(envData.envelopes);
+  } else {
+    renderPayday(extra);
+    renderIncomes(incomes);
+  }
+}
+
+// ----- envelopes -----
+
+const shortDate = (iso) => new Date(iso + "T00:00:00").toLocaleDateString("en-IE", { weekday: "short", day: "numeric", month: "short" });
+
+async function renderEnvelopes(data) {
+  $("#env-title").textContent = `${ownerLabel(state.owner)} · ${shortDate(data.week_start)} – ${shortDate(data.week_end)}`;
+  const none = data.envelopes.length === 0;
+  $("#env-setup").hidden = !none;
+  $("#env-week").hidden = none;
+  if (none) {
+    const suggested = await api("/api/envelopes/suggested");
+    $("#env-suggested").innerHTML = suggested.map((e) => `
+      <li><div><strong>${esc(e.name)}</strong><div class="muted small">${ownerLabel(e.owner)} · per ${e.period === "weekly" ? "week" : "month"}</div></div>
+      <span class="amount">${Object.entries(e.plans).map(([p, v]) => `${p[0]} ${money(v)}`).join(" + ")}</span></li>`).join("");
+    return;
+  }
+
+  const mine = data.envelopes.filter((e) => e.owner === state.owner);
+  $("#env-grid").innerHTML = mine.length
+    ? mine.map(envCard).join("")
+    : `<p class="muted small">No envelopes for ${ownerLabel(state.owner)} yet.</p>`;
+  document.querySelectorAll("#env-grid [data-env]").forEach((card) =>
+    card.addEventListener("click", () => openEnvDialog(state.envelopes.find((e) => e.id === Number(card.dataset.env)))));
+}
+
+function envCard(e) {
+  const per = e.period === "weekly" ? "wk" : "mo";
+  const planTotal = Object.values(e.plans).reduce((a, b) => a + b, 0);
+  let fill, color, sub;
+  if (e.kind === "savings") {
+    const pct = e.goal_id ? e.goal_pct : null;
+    fill = pct ?? (e.balance > 0 ? 100 : 0);
+    color = "var(--teal)";
+    sub = e.goal_id ? `${Math.round(pct)}% of ${money(e.goal_target)}` : `plan ${money(planTotal)}/${per}`;
+  } else {
+    const available = e.balance + e.spent_week;
+    fill = available > 0 ? Math.max(0, (e.balance / available) * 100) : 0;
+    color = e.balance < 0 ? "var(--rose)" : fill < 25 ? "var(--amber)" : "var(--teal)";
+    sub = `${money(e.spent_week)} spent · plan ${money(planTotal)}/${per}`;
+  }
+  const who = isJoint() && Object.keys(e.allocated_week_by_person).length
+    ? `<span class="muted small">${Object.entries(e.allocated_week_by_person).map(([p, v]) => `${p} ${money(v)}`).join(" · ")}</span>`
+    : "";
+  return `
+    <button type="button" class="env-card kind-${e.kind}" data-env="${e.id}">
+      <span class="env-name">${esc(e.name)}${e.receives_receipts ? ' <i class="tag">receipts</i>' : ""}</span>
+      <span class="env-left ${e.balance < 0 ? "negative" : ""}">${money(e.balance)}</span>
+      <span class="muted small">${e.kind === "savings" ? "saved" : "left"}</span>
+      <div class="track"><div class="fill" style="width:${Math.min(100, fill)}%;background:${color}"></div></div>
+      <span class="muted small">${sub}</span>
+      ${who}
+    </button>`;
+}
+
+function fillEnvelopeSelects() {
+  const groups = [state.owner, ...OWNERS.filter((o) => o !== state.owner)];
+  $("#spend-envelope").innerHTML = groups
+    .map((o) => {
+      const list = state.envelopes.filter((e) => e.owner === o && e.kind !== "savings");
+      return list.length
+        ? `<optgroup label="${ownerLabel(o)}">${list.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</optgroup>`
+        : "";
+    })
+    .join("");
+  const bills = state.envelopes.filter((e) => e.owner === state.owner);
+  $("#fixed-envelope").innerHTML = `<option value="">—</option>` +
+    bills.sort((a, b) => (a.kind === "bills" ? -1 : 0) - (b.kind === "bills" ? -1 : 0))
+      .map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("");
+  $("#env-goal").innerHTML = `<option value="">—</option>` +
+    state.goals.filter((g) => g.currency === "EUR").map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join("");
+}
+
+$("#env-setup-btn").addEventListener("click", async () => {
+  try {
+    await postJson("/api/envelopes/setup", {});
+    toast("Envelopes ready ✓");
+    loadMoney();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+// ----- envelope dialog (new / edit) -----
+
+function renderPlanInputs(owner, plans = {}) {
+  const people = owner === "Conjunta" ? state.config.members : [owner];
+  $("#env-plans").innerHTML = people
+    .map((p) => `<label>${people.length > 1 ? `${esc(p)} puts in` : "Amount"} (€)
+      <input type="number" step="0.01" min="0" inputmode="decimal" data-plan="${esc(p)}" value="${plans[p] ?? ""}"></label>`)
+    .join("");
+}
+
+function currentPlans() {
+  const plans = {};
+  document.querySelectorAll("#env-plans [data-plan]").forEach((el) => {
+    if (el.value !== "") plans[el.dataset.plan] = Number(el.value);
+  });
+  return plans;
+}
+
+function openEnvDialog(e) {
+  const f = $("#env-form");
+  f.reset();
+  $("#env-dialog-title").textContent = e ? e.name : "New envelope";
+  f.id.value = e?.id ?? "";
+  f.name.value = e?.name ?? "";
+  f.owner.value = e?.owner ?? state.owner;
+  f.kind.value = e?.kind ?? "variable";
+  f.period.value = e?.period ?? "weekly";
+  f.goal_id.value = e?.goal_id ?? "";
+  f.receives_receipts.checked = !!e?.receives_receipts;
+  renderPlanInputs(f.owner.value, e?.plans);
+  $("#env-archive").hidden = !e;
+  $("#env-dialog").showModal();
+}
+
+$("#env-new").addEventListener("click", () => openEnvDialog(null));
+$("#env-owner").addEventListener("change", (ev) => renderPlanInputs(ev.target.value, currentPlans()));
+
+$("#env-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  const body = {
+    name: f.name.value.trim(),
+    owner: f.owner.value,
+    kind: f.kind.value,
+    period: f.period.value,
+    goal_id: f.goal_id.value ? Number(f.goal_id.value) : null,
+    receives_receipts: f.receives_receipts.checked,
+    plans: currentPlans(),
+  };
+  try {
+    if (f.id.value) {
+      await api(`/api/envelopes/${f.id.value}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+    } else {
+      await postJson("/api/envelopes", body);
+    }
+    $("#env-dialog").close();
+    toast("Saved ✓");
+    loadMoney();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+$("#env-archive").addEventListener("click", async () => {
+  const f = $("#env-form");
+  if (!confirm(`Archive "${f.name.value}"? Its past spending is kept.`)) return;
+  try {
+    await api(`/api/envelopes/${f.id.value}`, { method: "DELETE" });
+    $("#env-dialog").close();
+    loadMoney();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+document.querySelectorAll("dialog [data-close]").forEach((b) =>
+  b.addEventListener("click", () => b.closest("dialog").close()));
+
+// ----- expenses -----
+
+$("#spend-open").addEventListener("click", () => {
+  const f = $("#spend-form");
+  f.reset();
+  f.occurred_on.value = today();
+  f.spent_by.value = defaultPerson();
+  $("#spend-dialog").showModal();
+  f.amount.focus();
+});
+
+$("#spend-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const body = formData(ev.target, ["amount", "envelope_id"]);
+    await postJson("/api/spending", body);
+    localStorageSet("paidBy", body.spent_by);
+    $("#spend-dialog").close();
+    toast("Expense saved ✓");
+    loadMoney();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+function renderSpending(lines) {
+  const mine = lines.filter((l) => l.owner === state.owner);
+  $("#spend-list").innerHTML = mine.length
+    ? mine.map((l) => `
+      <li>
+        <div><strong>${esc(l.description)}</strong><div class="muted small">${esc(l.envelope)} · ${esc(l.spent_by || "")} · ${fmtDate(l.occurred_on)}${l.source === "receipt" ? " · receipt" : ""}</div></div>
+        <span class="amount">${money(-l.amount)}</span>
+        ${l.source === "manual" ? `<button type="button" class="icon-btn" data-del-spend="${l.id}" aria-label="Delete">✕</button>` : `<span class="icon-btn"></span>`}
+      </li>`).join("")
+    : `<li class="muted small">Nothing spent from these envelopes this week.</li>`;
+  document.querySelectorAll("[data-del-spend]").forEach((b) =>
+    b.addEventListener("click", () => removeThing(`/api/spending/${b.dataset.delSpend}`, "Delete this expense?")));
+}
+
+// ----- payday -----
+
+function renderPayday(w) {
+  $("#pd-income").textContent = money(w.income);
+  $("#pd-allocated").textContent = money(w.allocated);
+  const avail = $("#pd-available");
+  avail.textContent = money(w.available);
+  avail.classList.toggle("negative", w.available < 0);
+
+  $("#pd-lines").innerHTML = w.suggestions.length
+    ? w.suggestions.map((s) => `
+      <li>
+        <div><strong>${esc(s.envelope)}</strong><div class="muted small">${ownerLabel(s.owner)}${s.kind === "savings" ? " · savings" : ""}</div></div>
+        <input class="alloc-input" type="number" step="0.01" inputmode="decimal" data-env="${s.envelope_id}" value="${s.amount.toFixed(2)}" aria-label="Amount for ${esc(s.envelope)}">
+      </li>`).join("")
+    : `<li class="muted small">${w.allocations.length ? "Everything planned for this week has a job ✓" : "No plans to split yet — set amounts in your envelopes."}</li>`;
+  $("#pd-submit").hidden = w.suggestions.length === 0;
+  const total = w.suggestions.reduce((a, s) => a + s.amount, 0);
+  $("#pd-submit").textContent = `Split ${money(total)} by plan`;
+  document.querySelectorAll("#pd-lines .alloc-input").forEach((el) =>
+    el.addEventListener("input", () => {
+      const sum = [...document.querySelectorAll("#pd-lines .alloc-input")].reduce((a, i) => a + Number(i.value || 0), 0);
+      $("#pd-submit").textContent = `Split ${money(sum)}`;
+    }));
+
+  $("#pd-done").innerHTML = w.allocations.map((a) => `
+    <li>
+      <div><strong>${esc(a.envelope)}</strong><div class="muted small">${ownerLabel(a.owner)} · split this week</div></div>
+      <span class="amount">${money(a.amount)}</span>
+      <button type="button" class="icon-btn" data-del-alloc="${a.id}" aria-label="Undo">✕</button>
+    </li>`).join("");
+  document.querySelectorAll("[data-del-alloc]").forEach((b) =>
+    b.addEventListener("click", () => removeThing(`/api/allocations/${b.dataset.delAlloc}`, "Undo this split?")));
+}
+
+$("#payday-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const lines = [...document.querySelectorAll("#pd-lines .alloc-input")]
+    .map((el) => ({ envelope_id: Number(el.dataset.env), amount: Number(el.value || 0) }))
+    .filter((l) => l.amount !== 0);
+  if (!lines.length) return;
+  try {
+    await postJson("/api/allocations", { person: state.owner, on: today(), lines });
+    toast("Money split ✓");
+    loadMoney();
+  } catch (err) {
+    toast(err.message);
+  }
+});
+
+function renderContrib(envelopes) {
+  const totals = {};
+  envelopes.filter((e) => e.owner === "Conjunta").forEach((e) =>
+    Object.entries(e.allocated_week_by_person).forEach(([p, v]) => (totals[p] = (totals[p] || 0) + v)));
+  renderSplit("#contrib-split", Object.entries(totals).map(([label, amount]) => ({ label, amount })));
+}
+
+// ----- monthly summary (joint view) -----
+
+function renderMoneySummary(s) {
+  const e = s.eur;
+  const left = $("#m-leftover");
+  left.textContent = money(e.leftover);
+  left.classList.toggle("negative", e.leftover < 0);
+  $("#m-income").textContent = money(e.income);
+  $("#m-spent").textContent = money(e.spent);
+  $("#m-saved").textContent = money(e.saved);
+
+  const rate = e.savings_rate;
+  $("#m-rate").textContent = rate == null ? "—" : `${Math.round(rate * 100)}%`;
+  const bar = $("#m-rate-bar");
+  bar.style.width = `${Math.min(100, Math.max(0, (rate || 0) / 0.2) * 100)}%`;
+  bar.style.background = (rate || 0) >= 0.2 ? "var(--teal)" : "var(--amber)";
+
+  $("#m-fixed").textContent = money(s.fixed.eur.total);
+  $("#m-fixed-count").textContent = `${s.fixed.eur.bills} bill${s.fixed.eur.bills === 1 ? "" : "s"} per month`;
+  $("#m-brl").textContent = money(s.brl_saved_total, "BRL");
+  $("#m-fx").textContent = s.avg_fx_brl ? `avg rate this month R$${s.avg_fx_brl.toFixed(2)}/€` : "all goals";
+
+  if (e.income <= 0) {
+    $("#m-split").innerHTML = `<p class="muted small">Add this month's pay in each person's tab to see the plan.</p>`;
+  } else {
+    const t = e.targets;
+    const parts = [
+      ["Essentials 50%", t.needs, "#38bdf8"],
+      ["Everything else 30%", t.wants, "#a78bfa"],
+      ["Savings 20%", t.savings, "#2dd4bf"],
+    ];
+    $("#m-split").innerHTML = `
+      <div class="track">${parts.map(([, v, c]) => `<div style="width:${(v / e.income) * 100}%;background:${c}"></div>`).join("")}</div>
+      <div class="legend">${parts.map(([l, v, c]) => `<span><i style="background:${c}"></i>${l} <b>${money(v)}</b></span>`).join("")}</div>
+      <p class="muted small note">Fixed bills use ${Math.round((s.fixed.eur.total / e.income) * 100)}% of this income.</p>`;
+  }
+}
+
+// ----- income (personal views) -----
+
+function renderIncomes(incomes) {
+  const mine = incomes.filter((i) => i.person === state.owner);
+  $("#income-form [name=person]").value = state.owner;
+  $("#m-incomes").innerHTML = mine.length
+    ? mine.map((i) => `
+      <li>
+        <div><strong>${esc(i.source)}</strong><div class="muted small">${fmtDate(i.received_on)}${i.account ? " · " + esc(i.account) : ""}</div></div>
+        <span class="amount">${money(i.amount, i.currency)}</span>
+        <button type="button" class="icon-btn" data-del-income="${i.id}" aria-label="Delete">✕</button>
+      </li>`).join("")
+    : `<li class="muted small">No pay recorded this month.</li>`;
+  document.querySelectorAll("[data-del-income]").forEach((b) =>
+    b.addEventListener("click", () => removeThing(`/api/incomes/${b.dataset.delIncome}`, "Delete this pay?")));
+}
+
+// ----- fixed bills -----
+
+function renderFixed(all) {
+  const bills = all.filter((f) => f.owner === state.owner);
+  $("#fixed-form [name=owner]").value = state.owner;
+  $("#m-fixed-list").innerHTML = bills.length
+    ? bills.map((f) => `
+      <li class="${f.active ? "" : "paused"}">
+        <div><strong>${esc(f.name)}</strong><div class="muted small">${f.due_day ? `day ${f.due_day}` : esc(f.category)}${f.envelope ? " · " + esc(f.envelope) : ""}${f.active ? "" : " · paused"}${f.paid_on ? ` · <span class="ok">paid ${fmtDate(f.paid_on)}</span>` : ""}</div></div>
+        <span class="amount">${money(f.amount, f.currency)}</span>
+        ${f.active && !f.paid_on ? `<button type="button" class="chip-btn" data-pay-fixed="${f.id}">Pay</button>` : ""}
+        <button type="button" class="icon-btn" data-toggle-fixed="${f.id}" aria-label="${f.active ? "Pause" : "Resume"}">${f.active ? "❚❚" : "▶"}</button>
+        <button type="button" class="icon-btn" data-del-fixed="${f.id}" aria-label="Delete">✕</button>
+      </li>`).join("")
+    : `<li class="muted small">No bills yet — add rent, phone, subscriptions…</li>`;
+
+  document.querySelectorAll("[data-pay-fixed]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const f = bills.find((x) => x.id === Number(b.dataset.payFixed));
+      if (!confirm(`Mark ${f.name} (${money(f.amount, f.currency)}) as paid today?`)) return;
+      try {
+        await postJson(`/api/fixed-expenses/${f.id}/pay`, { paid_on: today(), paid_by: defaultPerson() });
+        toast("Marked as paid ✓");
+        loadMoney();
+      } catch (err) {
+        toast(err.message);
+      }
+    }));
+  document.querySelectorAll("[data-toggle-fixed]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const f = bills.find((x) => x.id === Number(b.dataset.toggleFixed));
+      const body = {
+        name: f.name, category: f.category, amount: f.amount, currency: f.currency, due_day: f.due_day,
+        account_id: f.account_id, active: !f.active, owner: f.owner, envelope_id: f.envelope_id,
+      };
+      try {
+        await api(`/api/fixed-expenses/${f.id}`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
+        loadMoney();
+      } catch (err) {
+        toast(err.message);
+      }
+    }));
+  document.querySelectorAll("[data-del-fixed]").forEach((b) =>
+    b.addEventListener("click", () => removeThing(`/api/fixed-expenses/${b.dataset.delFixed}`, "Delete this bill?")));
+}
+
+// ----- goals -----
+
+function renderGoals(goals) {
+  const list = $("#m-goals");
+  list.innerHTML = goals.length ? "" : `<li class="muted small">No goals yet. Start with an emergency fund (3–6 months of costs).</li>`;
+  for (const g of goals) {
+    const li = $("#goal-template").content.firstElementChild.cloneNode(true);
+    li.querySelector(".g-name").textContent = g.name;
+    const meta = [`${money(g.saved, g.currency)} of ${money(g.target_amount, g.currency)}`];
+    if (g.deadline) meta.push(`by ${new Date(g.deadline + "T00:00:00").toLocaleDateString("en-IE", { month: "short", year: "numeric" })}`);
+    if (g.monthly_needed) meta.push(`${money(g.monthly_needed, g.currency)}/month to make it`);
+    li.querySelector(".g-meta").textContent = meta.join(" · ");
+    li.querySelector(".g-pct").textContent = `${Math.round(g.pct)}%`;
+    const fill = li.querySelector(".fill");
+    fill.style.width = `${Math.min(100, Math.max(0, g.pct))}%`;
+    fill.style.background = g.currency === "BRL" ? "var(--amber)" : "var(--teal)";
+    li.querySelector(".g-people").textContent = g.by_person.map((p) => `${ownerLabel(p.person)} ${money(p.amount, g.currency)}`).join(" · ");
+
+    const form = li.querySelector(".entry-form");
+    form.querySelector(".owner-select").innerHTML = OWNERS.map((o) => `<option value="${o}">${ownerLabel(o)}</option>`).join("");
+    form.querySelector(".owner-select").value = state.owner;
+    form.querySelector("[name=entry_on]").value = today();
+    form.querySelector("[name=amount]").placeholder = g.currency === "BRL" ? "R$ that arrived" : "€";
+    li.querySelector(".eur-sent").hidden = g.currency !== "BRL";
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const body = formData(form, ["amount", "amount_eur_sent"]);
+      if (g.currency !== "BRL") delete body.amount_eur_sent;
+      try {
+        await postJson(`/api/goals/${g.id}/entries`, body);
+        toast("Saved ✓");
+        loadMoney();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+
+    const details = li.querySelector("details");
+    details.addEventListener("toggle", async () => {
+      if (!details.open) return;
+      const entries = await api(`/api/goals/${g.id}/entries`).catch(() => []);
+      const ul = li.querySelector(".g-entries");
+      ul.innerHTML = entries.map((e) => `
+        <li>
+          <div><strong>${ownerLabel(e.person || "Conjunta")}</strong><div class="muted small">${fmtDate(e.entry_on)}${e.amount_eur_sent ? ` · ${money(e.amount_eur_sent)} sent @ ${Number(e.fx_rate).toFixed(2)}` : ""}${e.note ? " · " + esc(e.note) : ""}</div></div>
+          <span class="amount">${money(e.amount, e.currency)}</span>
+          <button type="button" class="icon-btn" data-del-entry="${e.id}" aria-label="Delete">✕</button>
+        </li>`).join("");
+      ul.querySelectorAll("[data-del-entry]").forEach((b) =>
+        b.addEventListener("click", () => removeThing(`/api/savings-entries/${b.dataset.delEntry}`, "Delete this entry?")));
+    });
+    li.querySelector(".g-delete").addEventListener("click", () =>
+      removeThing(`/api/goals/${g.id}`, `Delete the goal "${g.name}" and all its entries?`));
+    list.appendChild(li);
+  }
+}
+
+async function removeThing(path, question) {
+  if (!confirm(question)) return;
+  try {
+    await api(path, { method: "DELETE" });
+    toast("Done");
+    loadMoney();
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function moneyForm(selector, path, numeric) {
+  $(selector).addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const form = ev.target;
+    try {
+      await postJson(path, formData(form, numeric));
+      form.reset();
+      form.closest("details").open = false;
+      toast("Saved ✓");
+      await loadConfig(); // new sources / accounts for the dropdowns
+      loadMoney();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+}
+
+// Hidden fields (person / owner) are filled from the open tab right before sending.
+$("#income-form").addEventListener("submit", (ev) => (ev.target.person.value = state.owner), true);
+$("#fixed-form").addEventListener("submit", (ev) => (ev.target.owner.value = state.owner), true);
+moneyForm("#income-form", "/api/incomes", ["amount"]);
+moneyForm("#fixed-form", "/api/fixed-expenses", ["amount", "due_day", "envelope_id"]);
+moneyForm("#goal-form", "/api/goals", ["target_amount", "account_id"]);
 
 // ---------- helpers ----------
 

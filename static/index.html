@@ -23,6 +23,11 @@
     <symbol id="i-cart" viewBox="0 0 24 24"><path d="M3 4h2l2 11h11l2-8H6"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></symbol>
     <symbol id="i-euro" viewBox="0 0 24 24"><path d="M18 6a7 7 0 1 0 0 12M4 10h9M4 14h9"/></symbol>
     <symbol id="i-avg" viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-8"/><path d="M14 8h6v6"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7h15a1 1 0 0 1 1 1v11H5a1 1 0 0 1-1-1z"/><path d="M4 7l12-3v3"/><circle cx="16" cy="13" r="1.3"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="0.8"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></symbol>
+    <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 4v12M6 10l6 6 6-6M4 20h16"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
   </svg>
 
   <!-- Login -->
@@ -141,17 +146,147 @@
           </div>
         </div>
       </section>
+
+      <!-- Money: income, fixed bills, savings goals, monthly leftover -->
+      <section id="tab-money" class="view" hidden>
+        <div class="owner-switch" id="owner-switch" role="tablist" aria-label="Whose money"></div>
+        <div class="grid">
+          <div class="widget span-2 wide-4" id="env-setup" hidden>
+            <div class="w-label"><svg><use href="#i-wallet"/></svg>Set up your envelopes</div>
+            <p class="muted small">Every euro gets a job. These are the suggested envelopes; you can change the amounts any time.</p>
+            <ul id="env-suggested" class="rows"></ul>
+            <button type="button" id="env-setup-btn" class="btn primary">Create these envelopes</button>
+          </div>
+
+          <div class="widget span-2 wide-4" id="env-week">
+            <div class="w-head">
+              <div class="w-label"><svg><use href="#i-wallet"/></svg><span id="env-title">This week</span></div>
+              <button type="button" class="link-btn" id="env-new">+ Envelope</button>
+            </div>
+            <div id="env-grid" class="env-grid"></div>
+            <button type="button" id="spend-open" class="btn primary">+ Expense</button>
+          </div>
+
+          <div class="widget span-2" data-view="person" id="payday">
+            <div class="w-label"><svg><use href="#i-in"/></svg>Payday · split this week's pay</div>
+            <div class="flow">
+              <div><span class="muted small">Received</span><b id="pd-income">€0.00</b></div>
+              <div><span class="muted small">Split</span><b id="pd-allocated">€0.00</b></div>
+              <div><span class="muted small">Without a job</span><b id="pd-available">€0.00</b></div>
+            </div>
+            <form id="payday-form">
+              <ul id="pd-lines" class="rows alloc-lines"></ul>
+              <button type="submit" class="btn primary" id="pd-submit">Split by plan</button>
+            </form>
+            <ul id="pd-done" class="rows"></ul>
+          </div>
+
+          <div class="widget span-2" data-view="joint" id="contrib">
+            <div class="w-label"><svg><use href="#i-users"/></svg>Put into joint this week</div>
+            <div id="contrib-split" class="split"></div>
+          </div>
+
+          <div class="widget span-2" id="spend-week">
+            <div class="w-label"><svg><use href="#i-receipt"/></svg>Spent this week</div>
+            <ul id="spend-list" class="rows"></ul>
+          </div>
+
+          <div class="widget span-2 wide-3 accent-teal" data-view="joint">
+            <div class="w-label"><svg><use href="#i-wallet"/></svg>Left this month</div>
+            <div class="big" id="m-leftover">€0.00</div>
+            <div class="flow">
+              <div><span class="muted small">Income</span><b id="m-income">€0.00</b></div>
+              <div><span class="muted small">Spent</span><b id="m-spent">€0.00</b></div>
+              <div><span class="muted small">Saved</span><b id="m-saved">€0.00</b></div>
+            </div>
+            <div class="target">
+              <div class="target-head"><span class="muted small">Pay yourself first · goal 20% of income</span><b id="m-rate">—</b></div>
+              <div class="track"><div class="fill" id="m-rate-bar"></div><i class="mark" style="left:100%"></i></div>
+            </div>
+          </div>
+          <div class="stack" data-view="joint">
+            <div class="widget accent-violet">
+              <div class="w-label"><svg><use href="#i-calendar"/></svg>Fixed bills</div>
+              <div class="mid" id="m-fixed">€0.00</div>
+              <div class="muted small" id="m-fixed-count">per month</div>
+            </div>
+            <div class="widget accent-amber">
+              <div class="w-label"><svg><use href="#i-flag"/></svg>Saved in BRL</div>
+              <div class="mid" id="m-brl">R$0.00</div>
+              <div class="muted small" id="m-fx">all goals</div>
+            </div>
+          </div>
+
+          <div class="widget span-2" data-view="joint">
+            <div class="w-label"><svg><use href="#i-target"/></svg>50 / 30 / 20 plan for this income</div>
+            <div id="m-split" class="split"></div>
+            <p class="muted small note">Spending = scanned receipts, expenses added with + Expense and bills marked as paid.</p>
+          </div>
+
+          <div class="widget span-2" data-view="person">
+            <div class="w-label"><svg><use href="#i-in"/></svg>Pay this month</div>
+            <ul id="m-incomes" class="rows"></ul>
+            <details class="add">
+              <summary>+ Add pay</summary>
+              <form id="income-form" class="fields">
+                <input type="hidden" name="person">
+                <label>Source <input name="source" list="source-list" placeholder="e.g. Croftville, D2U" required></label>
+                <label>Net amount <input name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
+                <label>Received on <input name="received_on" type="date" required></label>
+                <label>Currency <select name="currency"><option>EUR</option><option>BRL</option></select></label>
+                <button type="submit" class="btn primary span-all">Save pay</button>
+              </form>
+            </details>
+          </div>
+
+          <div class="widget span-2">
+            <div class="w-label"><svg><use href="#i-calendar"/></svg>Fixed bills &amp; subscriptions</div>
+            <ul id="m-fixed-list" class="rows"></ul>
+            <details class="add">
+              <summary>+ Add bill</summary>
+              <form id="fixed-form" class="fields">
+                <label>Name <input name="name" placeholder="e.g. Rent" required></label>
+                <label>Category <select name="category" id="fixed-category"></select></label>
+                <label>Amount <input name="amount" type="number" step="0.01" min="0" inputmode="decimal" required></label>
+                <label>Due day <input name="due_day" type="number" min="1" max="31" inputmode="numeric" placeholder="1–31"></label>
+                <label>Currency <select name="currency"><option>EUR</option><option>BRL</option></select></label>
+                <label>Paid from envelope <select name="envelope_id" id="fixed-envelope"></select></label>
+                <input type="hidden" name="owner">
+                <button type="submit" class="btn primary span-all">Save bill</button>
+              </form>
+            </details>
+          </div>
+
+          <div class="widget span-2 wide-4">
+            <div class="w-label"><svg><use href="#i-target"/></svg>Savings goals</div>
+            <ul id="m-goals" class="goals"></ul>
+            <details class="add">
+              <summary>+ New goal</summary>
+              <form id="goal-form" class="fields">
+                <label class="span-all">Name <input name="name" placeholder="e.g. Emergency fund" required></label>
+                <label>Target <input name="target_amount" type="number" step="0.01" min="1" inputmode="decimal" required></label>
+                <label>Currency <select name="currency"><option>EUR</option><option>BRL</option></select></label>
+                <label>Deadline <input name="deadline" type="date"></label>
+                <label>Account <select name="account_id" class="account-select"></select></label>
+                <button type="submit" class="btn primary span-all">Create goal</button>
+              </form>
+            </details>
+          </div>
+        </div>
+      </section>
     </main>
 
     <nav class="tabbar">
       <button data-tab="scan" class="active"><svg><use href="#i-camera"/></svg><span>Scan</span></button>
       <button data-tab="receipts"><svg><use href="#i-receipt"/></svg><span>Receipts</span></button>
       <button data-tab="summary"><svg><use href="#i-chart"/></svg><span>Summary</span></button>
+      <button data-tab="money"><svg><use href="#i-wallet"/></svg><span>Money</span></button>
     </nav>
   </div>
 
   <datalist id="store-list"></datalist>
   <datalist id="product-list"></datalist>
+  <datalist id="source-list"></datalist>
   <div id="toast" class="toast" hidden></div>
 
   <template id="item-template">
@@ -168,6 +303,60 @@
       </div>
     </li>
   </template>
+
+  <template id="goal-template">
+    <li class="goal">
+      <div class="goal-head">
+        <div><strong class="g-name"></strong><div class="muted small g-meta"></div></div>
+        <span class="g-pct"></span>
+      </div>
+      <div class="track"><div class="fill"></div></div>
+      <div class="muted small g-people"></div>
+      <details class="add">
+        <summary>+ Add money</summary>
+        <form class="fields entry-form">
+          <label>Who <select name="person" class="owner-select"></select></label>
+          <label>Amount <input name="amount" type="number" step="0.01" inputmode="decimal" required></label>
+          <label class="eur-sent">Euros sent <input name="amount_eur_sent" type="number" step="0.01" min="0.01" inputmode="decimal" placeholder="optional"></label>
+          <label>Date <input name="entry_on" type="date" required></label>
+          <label class="span-all">Note <input name="note" placeholder="optional"></label>
+          <button type="submit" class="btn primary span-all">Save</button>
+        </form>
+        <ul class="rows g-entries"></ul>
+        <button type="button" class="btn delete g-delete">Delete goal</button>
+      </details>
+    </li>
+  </template>
+
+  <dialog id="spend-dialog" class="sheet">
+    <form id="spend-form" method="dialog" class="fields">
+      <h2 class="span-all">New expense</h2>
+      <label>Amount (€) <input name="amount" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
+      <label>Date <input name="occurred_on" type="date" required></label>
+      <label class="span-all">Envelope <select name="envelope_id" id="spend-envelope" required></select></label>
+      <label class="span-all">What <input name="description" placeholder="e.g. Bread, Leap top-up" required></label>
+      <label class="span-all">Paid by <select name="spent_by" class="member-select"></select></label>
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary" value="save">Save</button>
+    </form>
+  </dialog>
+
+  <dialog id="env-dialog" class="sheet">
+    <form id="env-form" method="dialog" class="fields">
+      <h2 class="span-all" id="env-dialog-title">Envelope</h2>
+      <input type="hidden" name="id">
+      <label class="span-all">Name <input name="name" required></label>
+      <label>Whose <select name="owner" id="env-owner"></select></label>
+      <label>Type <select name="kind"><option value="variable">Spending</option><option value="bills">Bills</option><option value="savings">Savings</option></select></label>
+      <label>Plan per <select name="period"><option value="weekly">Week</option><option value="monthly">Month</option></select></label>
+      <label>Savings goal <select name="goal_id" id="env-goal"></select></label>
+      <div class="span-all plan-inputs" id="env-plans"></div>
+      <label class="check span-all"><input type="checkbox" name="receives_receipts"> Scanned receipts are paid from here</label>
+      <button type="button" class="btn delete span-all" id="env-archive">Archive envelope</button>
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary" value="save">Save</button>
+    </form>
+  </dialog>
 
   <script src="/static/app.js"></script>
 </body>

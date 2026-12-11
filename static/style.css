@@ -71,6 +71,7 @@ main { padding: .25rem 1rem calc(var(--tabbar-h) + env(safe-area-inset-bottom) +
 @media (min-width: 700px) {
   .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .wide-3 { grid-column: span 3; }
+  .wide-4 { grid-column: span 4; }
   .stack { grid-column: span 1; grid-template-columns: 1fr; }
 }
 
@@ -201,8 +202,8 @@ input[type="date"], input[type="month"] { min-height: 42px; }
 .tabbar {
   position: fixed; z-index: 5; left: 50%; transform: translateX(-50%);
   bottom: calc(env(safe-area-inset-bottom) + 12px);
-  width: min(360px, calc(100% - 32px)); height: var(--tabbar-h);
-  display: grid; grid-template-columns: repeat(3, 1fr);
+  width: min(420px, calc(100% - 32px)); height: var(--tabbar-h);
+  display: grid; grid-template-columns: repeat(4, 1fr);
   padding: 6px; gap: 4px;
   background: rgba(28, 33, 37, .88);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
@@ -230,3 +231,78 @@ input[type="date"], input[type="month"] { min-height: 42px; }
   padding: .65rem 1.1rem; border-radius: 999px; font-size: .88rem; z-index: 10;
   box-shadow: 0 8px 24px rgba(0, 0, 0, .4);
 }
+
+/* ---------- Money ---------- */
+
+.big.negative { color: var(--rose); }
+.flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-top: 1rem; }
+.flow div { display: flex; flex-direction: column; gap: .15rem; }
+.flow b { font-size: 1.05rem; font-weight: 650; }
+.target { margin-top: 1rem; }
+.target-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: .4rem; }
+.track { position: relative; height: 8px; border-radius: 99px; background: var(--surface-2); }
+.track .fill { height: 100%; border-radius: 99px; transition: width .4s ease; }
+.note { margin: .8rem 0 0; }
+
+.rows { list-style: none; padding: 0; margin: 0; display: grid; }
+.rows li { display: flex; align-items: center; gap: .6rem; padding: .6rem 0; border-top: 1px solid var(--border); font-size: .92rem; }
+.rows li:first-child { border-top: none; }
+.rows li > div { flex: 1; min-width: 0; }
+.rows .amount { font-weight: 650; white-space: nowrap; }
+.rows li.paused { opacity: .5; }
+.icon-btn { width: auto; margin: 0; padding: .3rem .45rem; border: none; background: none; color: var(--muted); cursor: pointer; font-size: .8rem; }
+
+details.add { margin-top: .6rem; }
+details.add > summary { list-style: none; cursor: pointer; color: var(--teal); font-weight: 600; font-size: .9rem; padding: .4rem 0; }
+details.add > summary::-webkit-details-marker { display: none; }
+details.add[open] > summary { margin-bottom: .5rem; }
+.span-all { grid-column: 1 / -1; }
+.fields .btn { margin-top: .3rem; }
+
+.goals { list-style: none; padding: 0; margin: 0; display: grid; gap: .9rem; }
+.goal { padding: .9rem 0 .2rem; border-top: 1px solid var(--border); }
+.goal:first-child { border-top: none; padding-top: 0; }
+.goal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; margin-bottom: .55rem; }
+.goal-head .g-pct { font-weight: 700; font-size: 1.1rem; }
+.goal .g-people { margin-top: .45rem; }
+.goal .g-entries { margin-top: .5rem; }
+.goal .delete { color: var(--error); background: transparent; margin-top: .6rem; }
+
+/* ---------- Envelopes ---------- */
+
+.owner-switch { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; margin-bottom: var(--gap);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+.owner-switch button { margin: 0; padding: .55rem; border: none; border-radius: 12px; background: none; color: var(--muted); font-weight: 650; cursor: pointer; }
+.owner-switch button.active { background: rgba(45, 212, 191, .12); color: var(--teal); }
+
+.w-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.link-btn { width: auto; margin: 0; padding: 0; border: none; background: none; color: var(--teal); font-weight: 600; font-size: .85rem; cursor: pointer; }
+.env-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+@media (min-width: 700px) { .env-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.env-card { display: flex; flex-direction: column; gap: .25rem; text-align: left; margin: 0; padding: 12px 12px 14px;
+  background: var(--surface-2); border: 1px solid transparent; border-radius: 16px; cursor: pointer; min-width: 0; }
+.env-card:active { border-color: var(--teal); }
+.env-name { font-weight: 650; font-size: .88rem; overflow-wrap: anywhere; }
+.env-left { font-size: 1.35rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; margin-top: .15rem; }
+.env-left.negative, .negative { color: var(--rose); }
+.env-card .track { height: 6px; margin: .35rem 0 .15rem; background: rgba(255, 255, 255, .06); }
+.env-card.kind-savings .env-name::before { content: "◎ "; color: var(--teal); }
+.env-card.kind-bills .env-name::before { content: "▤ "; color: var(--violet); }
+.tag { font-style: normal; font-size: .62rem; font-weight: 700; padding: .05rem .35rem; border-radius: 99px; background: rgba(56, 189, 248, .14); color: var(--sky); vertical-align: middle; }
+.ok { color: var(--teal); }
+
+.alloc-lines li { padding: .45rem 0; }
+.alloc-input { width: 7.5rem; margin: 0; text-align: right; }
+#payday .flow { margin: 0 0 .6rem; }
+#payday-form .btn { margin-top: .6rem; }
+#pd-done { margin-top: .6rem; }
+.chip-btn { width: auto; margin: 0; padding: .3rem .7rem; border-radius: 99px; border: 1px solid var(--teal); background: rgba(45, 212, 191, .1); color: var(--teal); font-size: .78rem; font-weight: 650; cursor: pointer; }
+
+dialog.sheet { width: min(460px, calc(100% - 24px)); max-height: calc(100% - 40px); padding: 18px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+dialog.sheet::backdrop { background: rgba(0, 0, 0, .6); backdrop-filter: blur(3px); }
+dialog.sheet h2 { margin: 0 0 .3rem; font-size: 1.1rem; }
+.plan-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+label.check { display: flex; align-items: center; gap: .5rem; font-size: .88rem; color: var(--text); }
+label.check input { width: auto; margin: 0; }
+dialog .btn.delete { color: var(--error); background: transparent; }

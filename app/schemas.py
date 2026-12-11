@@ -79,3 +79,95 @@ class ConfirmReceipt(BaseModel):
 
 class LoginRequest(BaseModel):
     password: str
+
+
+# ---------- Household finances ----------
+
+Currency = Literal["EUR", "BRL"]
+Owner = Literal["Guilherme", "Lazia", "Conjunta"]
+AccountKind = Literal["corrente", "poupanca", "investimento"]
+
+
+class AccountIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    owner: Owner
+    country: Literal["IE", "BR"] = "IE"
+    currency: Currency
+    kind: AccountKind = "corrente"
+
+
+class IncomeIn(BaseModel):
+    person: str
+    source: str = Field(min_length=1, max_length=80)
+    amount: float = Field(gt=0)
+    currency: Currency = "EUR"
+    received_on: date
+    account_id: int | None = None
+
+
+class FixedExpenseIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    category: str = Field(min_length=1, max_length=40)
+    amount: float = Field(ge=0)
+    currency: Currency = "EUR"
+    due_day: int | None = Field(default=None, ge=1, le=31)
+    account_id: int | None = None
+    active: bool = True
+    owner: Owner = "Conjunta"
+    envelope_id: int | None = None
+
+
+class GoalIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    target_amount: float = Field(gt=0)
+    currency: Currency
+    deadline: date | None = None
+    account_id: int | None = None
+
+
+class SavingsEntryIn(BaseModel):
+    person: Owner
+    amount: float = Field(description="In the goal's currency; negative to take money out")
+    amount_eur_sent: float | None = Field(default=None, gt=0, description="Euros that left, for BRL goals")
+    entry_on: date
+    note: str | None = Field(default=None, max_length=200)
+
+
+# ---------- Envelopes ----------
+
+Member = Literal["Guilherme", "Lazia"]
+
+
+class EnvelopeIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    owner: Owner
+    kind: Literal["variable", "bills", "savings"] = "variable"
+    period: Literal["weekly", "monthly"] = "weekly"
+    goal_id: int | None = None
+    receives_receipts: bool = False
+    plans: dict[Member, float] = Field(default_factory=dict, description="Amount per period for each person")
+
+
+class AllocationLine(BaseModel):
+    envelope_id: int
+    amount: float
+
+
+class AllocationIn(BaseModel):
+    person: Member
+    on: date = Field(description="Any day of the week being funded")
+    lines: list[AllocationLine] = Field(min_length=1)
+
+
+class SpendIn(BaseModel):
+    envelope_id: int
+    amount: float = Field(gt=0, description="Positive number; stored as money out")
+    description: str = Field(min_length=1, max_length=120)
+    spent_by: Member
+    occurred_on: date
+
+
+class PayBillIn(BaseModel):
+    paid_on: date
+    paid_by: Member
+    amount: float | None = Field(default=None, gt=0, description="Defaults to the bill amount")

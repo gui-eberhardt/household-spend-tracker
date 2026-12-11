@@ -60,6 +60,20 @@ The summary is a widget grid that switches to 4 columns in landscape, ready to b
 | `receipts` | One row per receipt, with who paid |
 | `receipt_items` | Receipt lines, linked to products; discounts as negative lines |
 | `v_spending` | Flat view for analysis (Power BI, notebooks, the future dashboard) |
+| `accounts` | Bank accounts (joint / personal, EUR or BRL) |
+| `incomes` | Net pay received, per person and source |
+| `fixed_expenses` | Planned recurring bills (rent, phone…), with due day |
+| `transactions` | Money ledger (manual, bank CSV or receipt); `UNIQUE(account_id, external_ref)` stops duplicate imports |
+| `savings_goals` / `savings_entries` | Goals in EUR or BRL; BRL entries record the euros sent and the exchange rate |
+| `envelopes` / `envelope_plans` | Weekly budget envelopes (joint or personal) and how much each person puts in per week or month |
+| `allocations` | Money given a job on payday (weeks run Friday–Thursday); leftovers roll over |
+| `v_month_summary` | Income − spending − savings = leftover, per month and currency |
+| `v_goal_progress` | Saved, remaining and % for each goal |
+
+**No double counting:** a scanned receipt counts as spending until its bank
+payment is in the ledger (`transactions.receipt_id`), then only the bank line
+counts. Moves to our own savings (category `Savings` / `Transfers`) are not
+spending, and euros sent to a BRL goal count as EUR savings.
 
 ## Tech stack
 
@@ -115,8 +129,11 @@ The free tier sleeps after inactivity, so the first request can take a minute.
 - [x] Scan receipts, review, normalize products, monthly summary
 - [ ] Attach discounts to the product they apply to
 - [ ] Price history per product and store ("where is milk cheapest?")
-- [ ] Manual expenses (rent, bills, transport) beyond groceries
-- [ ] Budgets per category and savings goals
+- [x] Money tab: income, fixed bills, savings goals (EUR + BRL), monthly leftover and 50/30/20 plan
+- [x] Envelope budgeting: joint and personal views, payday split by plan, quick expenses, bills marked as paid, receipts spent from Groceries
+- [ ] Weekly check: compare envelope totals with the real Revolut balances
+- [ ] Optional: import the bank statement (Revolut CSV) into the ledger
+- [ ] Budgets per category
 - [ ] Full analytics dashboard (trends, forecasts)
 - [ ] Add to Home Screen as a PWA
 
